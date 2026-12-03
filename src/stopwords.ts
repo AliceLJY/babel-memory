@@ -39,5 +39,10 @@ const STOPWORD_TABLES: Record<string, Set<string>> = {
 };
 
 export function getStopwords(lang: string): Set<string> | null {
-  return STOPWORD_TABLES[lang] ?? null;
+  // Own-property check: a bare STOPWORD_TABLES[lang] lookup resolves
+  // "constructor", "toString", "__proto__"... to inherited members, which
+  // the caller then treats as a Set and crashes on.
+  return Object.prototype.hasOwnProperty.call(STOPWORD_TABLES, lang)
+    ? STOPWORD_TABLES[lang]
+    : null;
 }

@@ -51,6 +51,15 @@ const SNOWBALL_LANG_MAP: Record<string, string> = {
   cs: "czech",
 };
 
+// Language codes are free-form caller input; only own keys count, so
+// "toString" / "constructor" / "__proto__" are unknown codes, not
+// inherited members that look truthy.
+function snowballAlgorithmFor(lang: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(SNOWBALL_LANG_MAP, lang)
+    ? SNOWBALL_LANG_MAP[lang]
+    : undefined;
+}
+
 // ── Unicode character ranges ─────────────────────────────────────────
 const CJK_CHAR_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/;
 const JA_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF]/;
@@ -200,7 +209,7 @@ async function loadSnowball(): Promise<boolean> {
 }
 
 function getSnowballStemmer(lang: string): SnowballStemmer | null {
-  const algoName = SNOWBALL_LANG_MAP[lang];
+  const algoName = snowballAlgorithmFor(lang);
   if (!algoName) return null;
 
   // Check cache
@@ -256,7 +265,7 @@ export async function initTokenizer(opts?: InitOptions): Promise<void> {
   if (!langs || langs.has("zh")) tasks.push(loadJieba());
   if (!langs || langs.has("ja")) tasks.push(loadKuromoji());
   if (!langs || langs.has("th")) tasks.push(loadWordcut());
-  if (!langs || [...langs].some((l) => SNOWBALL_LANG_MAP[l])) {
+  if (!langs || [...langs].some((l) => snowballAlgorithmFor(l))) {
     tasks.push(loadSnowball());
   }
   await Promise.allSettled(tasks);
@@ -313,8 +322,10 @@ export function tokenizeForFts(
 
   const table = getStopwords(typeof language === "string" ? language : String(language));
   if (!table) return result;
+  // Split on any whitespace: the en / unknown route is passthrough, so a
+  // newline or tab can still sit between words ("the\ncat") here.
   return result
-    .split(" ")
+    .split(/\s+/)
     .filter((t) => t && !table.has(t.toLowerCase()) && !table.has(t))
     .join(" ");
 }
@@ -343,7 +354,7 @@ function routeTokenize(text: string, language: Language | string): string {
   }
 
   // Snowball-supported languages
-  if (SNOWBALL_LANG_MAP[language]) {
+  if (snowballAlgorithmFor(language)) {
     return tokenizeSnowball(text, language);
   }
 
@@ -397,12 +408,36 @@ function tokenizeMixedScript(text: string): string {
 
 // ── Internal tokenizers ──────────────────────────────────────────────
 
+// A Latin word: Latin letters, combining marks and ASCII digits, with
+// word-internal apostrophes ("l'été"). jieba only treats [A-Za-z0-9] as
+// word characters, so it cuts every non-ASCII letter out on its own
+// ("café" → "caf é", "Müller" → "M ü ller"), while the ICU and char-split
+// tiers keep the word whole. Words that contain a non-ASCII letter or mark
+// are therefore lifted out before jieba runs; pure-ASCII words still go
+// through jieba unchanged (it already keeps "TypeScript", "Vue3" whole).
+// Only a non-ASCII letter or mark counts: a curly apostrophe is punctuation,
+// so "it’s" goes to jieba exactly like "it's" (same word tokens).
+const LATIN_WORD_RE =
+  /[\p{Script=Latin}\p{M}0-9]+(?:['’][\p{Script=Latin}\p{M}0-9]+)*/gu;
+const NON_ASCII_LETTER_RE = /(?![\x00-\x7F])[\p{L}\p{M}]/u;
+const HAS_LATIN_LETTER_RE = /\p{Script=Latin}/u;
+
 function tokenizeChinese(text: string): string {
   if (!cutForSearch || !jiebaReady) {
     return intlWithBigrams(text, "zh") ?? tokenizeCjkChars(text, CJK_CHAR_RE);
   }
-  const words: string[] = cutForSearch(text, true);
-  return words.join(" ").replace(/\s+/g, " ").trim();
+  const out: string[] = [];
+  let last = 0;
+  for (const m of text.matchAll(LATIN_WORD_RE)) {
+    const word = m[0];
+    if (!NON_ASCII_LETTER_RE.test(word) || !HAS_LATIN_LETTER_RE.test(word)) continue;
+    const start = m.index ?? 0;
+    if (start > last) out.push(...cutForSearch(text.slice(last, start), true));
+    out.push(word);
+    last = start + word.length;
+  }
+  if (last < text.length) out.push(...cutForSearch(text.slice(last), true));
+  return out.join(" ").replace(/\s+/g, " ").trim();
 }
 
 function tokenizeJapanese(text: string): string {
@@ -439,9 +474,27 @@ function tokenizeThai(text: string): string {
 function tokenizeSnowball(text: string, lang: string): string {
   const stemmer = getSnowballStemmer(lang);
   if (!stemmer) {
-    // Fallback: passthrough
-    return text;
+    // Fallback: passthrough, but embedded CJK/Hangul/Thai runs still get
+    // segmented, exactly as on the en / unknown route.
+    return NONLATIN_RUN_PROBE_RE.test(text) ? tokenizeMixedScript(text) : text;
   }
+  if (!NONLATIN_RUN_PROBE_RE.test(text)) return stemWords(text, lang, stemmer);
+  // A CJK/Hangul/Thai island inside German/French/... text ("das Modell
+  // 机器学习 trainiert") has no spaces to split on, so it used to survive as
+  // one token and a query for "机器" could never hit it. Split into
+  // same-script runs: islands get their own tokenizer, the rest is stemmed.
+  // With one capture group, split() puts the captured runs at odd indices.
+  const parts = text.split(SCRIPT_RUN_SPLIT_RE);
+  const out: string[] = [];
+  parts.forEach((part, i) => {
+    if (!part) return;
+    const tokens = i % 2 === 1 ? tokenizeMixedScript(part) : stemWords(part, lang, stemmer);
+    if (tokens) out.push(tokens);
+  });
+  return out.join(" ");
+}
+
+function stemWords(text: string, lang: string, stemmer: SnowballStemmer): string {
   // Snowball expects individual normalized words. Splitting only on
   // whitespace leaves punctuation attached ("word,"), which many
   // algorithms return unchanged. Locale-aware lowercasing also keeps

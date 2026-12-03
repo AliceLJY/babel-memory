@@ -2,7 +2,9 @@ export type Language = "zh" | "ja" | "ko" | "th" | "ar" | "hi" | "ru" | "en";
 
 // Unicode ranges for script detection
 const HIRAGANA_RE = /[぀-ゟ]/g;
-const KATAKANA_RE = /[゠-ヿ]/g;
+// Includes halfwidth katakana (U+FF66–FF9F): tokenizeForFts() NFKC-folds
+// them into regular katakana, so detection must count them as kana too.
+const KATAKANA_RE = /[゠-ヿ\uFF66-\uFF9F]/g;
 const HANGUL_RE = /[가-힯ᄀ-ᇿ㄰-㆏]/g;
 const CJK_UNIFIED_RE = /[一-鿿㐀-䶿豈-﫿]/g;
 const THAI_RE = /[฀-๿]/g;
@@ -92,24 +94,112 @@ export async function loadTinyld(): Promise<boolean> {
   }
 }
 
+// Codes detectLanguage() itself decides from script ratios. Reaching the
+// tinyld step means detectLanguage() already measured every one of these
+// scripts below its own threshold (kana/Hangul/Thai/Arabic/Devanagari/
+// Cyrillic > 0.1, ideographs > 0.15) and answered "en". tinyld, however,
+// weighs a single CJK island heavily: "Wir haben gestern das Modell
+// 机器学习 trainiert" (ideographs ≈ 11%) comes back as "zh", and the German
+// text then goes through jieba instead of the German stemmer. So tinyld may
+// only pick among the Latin-script (and other non-counted-script) languages;
+// it cannot overturn a script decision the ratio rules already made.
+const SCRIPT_DECIDED_CODES = new Set<string>(["zh", "ja", "ko", "th", "ar", "hi", "ru"]);
+
+// Every character class countScripts() counts, except Latin.
+const COUNTED_NON_LATIN_RE =
+  /[぀-ゟ゠-ヿ\uFF66-\uFF9F가-힯ᄀ-ᇿ㄰-㆏一-鿿㐀-䶿豈-﫿฀-๿؀-ۿݐ-ݿࢠ-ࣿऀ-ॿЀ-ӿ]+/g;
+
+// Latin-looking runs that are not prose: URLs, file paths, e-mail addresses,
+// file names / dotted chains ("tokenizer.ts", "docs.python.org"), and code
+// identifiers (snake_case, camelCase). They inflate the Latin share without
+// saying anything about the sentence's language ("文件在 /Users/x/y.ts 里" is
+// Chinese), so the refinement ignores them. Detection-only: tokenization
+// still sees the original text.
+const ASCII_RUN_RE = /[\x21-\x7E]+/g;
+const NON_PROSE_RUN_RE = /:\/\/|[\/\\@_]|[A-Za-z0-9]\.[A-Za-z0-9]|[a-z][A-Z]/;
+const HAN_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/;
+const LETTER_RUN_RE = /\p{L}+/gu;
+
+// Minimum Latin remainder (after dropping non-prose runs and the non-Latin
+// islands) before the detector's answer on it is trusted. tinyld is a
+// character n-gram model: on 2–3 words or a handful of letters it answers
+// almost at random ("React component" → fr, "transformer architecture" →
+// fr), which would swap a sensible answer for noise. 4 words / 20 letters is
+// roughly one short clause.
+const MIN_REMAINDER_WORDS = 4;
+const MIN_REMAINDER_LETTERS = 20;
+
+function stripNonProse(text: string): string {
+  return text.replace(ASCII_RUN_RE, (run) => (NON_PROSE_RUN_RE.test(run) ? " " : run));
+}
+
+function safeDetect(detect: (text: string) => string, text: string): string {
+  try {
+    return detect(text) || "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * detectLanguageExtended() with the refining detector passed in. Kept
+ * separate so the rule can be tested with a stand-in detector instead of
+ * depending on what one tinyld version answers for one sentence.
+ *
+ * Rule (only reached when detectLanguage() says "en"):
+ * 1. Ask the detector about the whole text. A code outside
+ *    SCRIPT_DECIDED_CODES is returned as-is.
+ * 2. A script-decided code is only overridden for Latin-dominant prose:
+ *    - with no counted non-Latin character at all → "en";
+ *    - with URLs / paths / e-mails / identifiers set aside, if the ratio
+ *      rules no longer say "en" (it was a Chinese sentence around a link),
+ *      the detector's answer stands;
+ *    - if the remaining Latin part (non-Latin runs blanked out) is shorter
+ *      than MIN_REMAINDER_WORDS / MIN_REMAINDER_LETTERS: the detector's
+ *      answer stands when the text has ideographs, otherwise "en";
+ *    - otherwise the detector is asked again about that Latin part; a code
+ *      outside SCRIPT_DECIDED_CODES is returned, else "en".
+ * 3. Empty answer or a throwing detector → "en".
+ */
+export function detectLanguageExtendedWith(
+  text: string,
+  detect: (text: string) => string
+): string {
+  const base = detectLanguage(text);
+  if (base !== "en") return base;
+  const first = safeDetect(detect, text);
+  if (!first) return "en";
+  if (!SCRIPT_DECIDED_CODES.has(first)) return first;
+  if (text.replace(COUNTED_NON_LATIN_RE, " ") === text) return "en";
+  const prose = stripNonProse(text);
+  if (detectLanguage(prose) !== "en") return first;
+  const latinOnly = prose.replace(COUNTED_NON_LATIN_RE, " ");
+  const words = latinOnly.match(LETTER_RUN_RE) ?? [];
+  const letters = words.reduce((n, w) => n + w.length, 0);
+  if (words.length < MIN_REMAINDER_WORDS || letters < MIN_REMAINDER_LETTERS) {
+    return HAN_RE.test(text) ? first : "en";
+  }
+  const second = safeDetect(detect, latinOnly);
+  return second && !SCRIPT_DECIDED_CODES.has(second) ? second : "en";
+}
+
 /**
  * Like detectLanguage, but refines Latin-script text into specific
  * language codes (de, fr, es, ...) when tinyld is installed. Non-Latin
- * scripts are resolved by Unicode analysis and never touch tinyld.
+ * scripts are resolved by Unicode analysis and never touch tinyld. For
+ * Latin-dominant prose the script analysis classified as "en", tinyld
+ * cannot return one of the script-decided codes (zh, ja, ko, th, ar, hi,
+ * ru): a German sentence with a short 机器学习 island stays German. A
+ * Chinese sentence around a URL or file path, or a few English words plus
+ * a few ideographs, keeps tinyld's whole-text answer.
  * Without tinyld this behaves exactly like detectLanguage().
  *
  * Returns ISO 639-1 codes as plain strings — feed them straight into
  * tokenizeForFts(), which understands all Snowball codes.
  */
 export function detectLanguageExtended(text: string): string {
-  const base = detectLanguage(text);
-  if (base !== "en" || !tinyldDetect) return base;
-  try {
-    const refined = tinyldDetect(text);
-    return refined || "en";
-  } catch {
-    return "en";
-  }
+  if (!tinyldDetect) return detectLanguage(text);
+  return detectLanguageExtendedWith(text, tinyldDetect);
 }
 
 export interface LanguageDetail {
@@ -150,10 +240,10 @@ const SEGMENTED_SCRIPTS = new Set(["cjk", "ja", "ko", "th"]);
  * CN/EN (or JA/EN) mixing is the norm rather than the exception.
  */
 export function detectLanguageDetailed(text: string): LanguageDetail {
-  if (!text || text.trim().length === 0) {
-    return { language: "en", scripts: {}, isMixed: false };
-  }
-  const c = countScripts(text);
+  // Empty / whitespace-only input goes through the same path as any other
+  // text with no letters ("!!!"): every documented key is present at 0.
+  // (It used to return scripts: {}, so d.scripts.cjk was undefined only here.)
+  const c = countScripts(text || "");
   const language = primaryLanguage(c);
   const total = c.total || 1;
   const scripts: Record<string, number> = {

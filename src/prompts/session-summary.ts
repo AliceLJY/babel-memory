@@ -72,11 +72,14 @@ const SESSION_SYSTEM_JA = buildSystemPrompt(
  * a prompt in an unrelated third language).
  */
 export function getSessionPrompt(lang: string): SessionPrompt {
+  // dimensionLabels is a fresh copy per call: callers get a mutable
+  // Record, and handing out the module-level object let one caller's edit
+  // leak into every later call (and into every language sharing a table).
   if (lang === "zh") {
-    return { system: SESSION_SYSTEM_CJK, dimensionLabels: DIMENSIONS_CJK };
+    return { system: SESSION_SYSTEM_CJK, dimensionLabels: { ...DIMENSIONS_CJK } };
   }
   if (lang === "ja") {
-    return { system: SESSION_SYSTEM_JA, dimensionLabels: DIMENSIONS_JA };
+    return { system: SESSION_SYSTEM_JA, dimensionLabels: { ...DIMENSIONS_JA } };
   }
-  return { system: SESSION_SYSTEM_EN, dimensionLabels: DIMENSIONS_EN };
+  return { system: SESSION_SYSTEM_EN, dimensionLabels: { ...DIMENSIONS_EN } };
 }

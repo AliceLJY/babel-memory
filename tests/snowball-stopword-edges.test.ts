@@ -40,12 +40,29 @@ describe("Snowball normalization symmetry", () => {
     expect(tokenizeForFts("МАШИННОЕ", "ru")).toBe(tokenizeForFts("машинное", "ru"));
   });
 
-  test.failing("SUSPECTED BUG: a CJK island inside Snowball-language text is not segmented", () => {
-    // en/unknown codes segment embedded CJK runs; Snowball codes do not,
-    // so "机器学习" stays one token and a query for "机器" cannot hit it.
+  // Fixed: en/unknown codes segmented embedded CJK runs but Snowball codes
+  // did not, so "机器学习" stayed one token and a query for "机器" missed it.
+  test("a CJK island inside Snowball-language text is segmented", () => {
     const out = toks("Wir haben gestern das Modell 机器学习 trainiert", "de");
     expect(out).toContain("机器");
     expect(out).not.toContain("机器学习");
+  });
+
+  test("the Latin words around the island are still lowercased and stemmed", () => {
+    const withIsland = toks("Häuser 机器学习 Bäume", "de");
+    const without = toks("Häuser Bäume", "de");
+    expect(withIsland.filter((t) => /^\p{Script=Latin}+$/u.test(t))).toEqual(without);
+    // an island glued to punctuation-attached words still splits cleanly
+    expect(tokenizeForFts("Häuser,机器学习!Bäume", "de")).toBe(tokenizeForFts("Häuser 机器学习 Bäume", "de"));
+  });
+
+  test("kana and Hangul islands get their own tokenizers inside Snowball text", () => {
+    expect(toks("J'aime le 東京タワー beaucoup", "fr")).not.toContain("東京タワー");
+    expect(toks("Hola 프로젝트 amigos", "es")).toEqual(expect.arrayContaining(["프", "로", "젝", "트"]));
+  });
+
+  test("mapped-but-unavailable stemmer codes (el) still segment a CJK island", () => {
+    expect(tokenizeForFts("Ελληνικά 机器学习", "el")).toBe("Ελληνικά 机器 学习");
   });
 });
 
@@ -68,10 +85,16 @@ describe("stopword removal edges", () => {
     expect(tokenizeForFts("프로젝트", "ko", { removeStopwords: true })).toBe("프 로 젝 트");
   });
 
-  test.failing("SUSPECTED BUG: en stopwords separated by newline or tab are not removed", () => {
-    // en is passthrough and the filter splits on " " only, so
-    // "the\ncat" is one token and survives intact.
+  // Fixed: en is passthrough and the filter used to split on " " only, so
+  // "the\ncat" was one token and survived intact.
+  test("en stopwords separated by newline or tab are removed", () => {
     const out = tokenizeForFts("the\ncat and\tthe dog", "en", { removeStopwords: true });
     expect(out.split(/\s+/)).not.toContain("the");
+    expect(out.split(/\s+/)).not.toContain("and");
+    expect(out).toBe("cat dog");
+  });
+
+  test("with removeStopwords, any whitespace run in the output becomes one space", () => {
+    expect(tokenizeForFts("cat\r\n\u00a0dog\u3000bird", "en", { removeStopwords: true })).toBe("cat dog bird");
   });
 });
