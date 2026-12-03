@@ -406,12 +406,34 @@ function tokenizeMixedScript(text: string): string {
 
 // ── Internal tokenizers ──────────────────────────────────────────────
 
+// A Latin word: Latin letters, combining marks and ASCII digits, with
+// word-internal apostrophes ("l'été"). jieba only treats [A-Za-z0-9] as
+// word characters, so it cuts every non-ASCII letter out on its own
+// ("café" → "caf é", "Müller" → "M ü ller"), while the ICU and char-split
+// tiers keep the word whole. Words that contain a non-ASCII letter or mark
+// are therefore lifted out before jieba runs; pure-ASCII words still go
+// through jieba unchanged (it already keeps "TypeScript", "Vue3" whole).
+const LATIN_WORD_RE =
+  /[\p{Script=Latin}\p{M}0-9]+(?:['’][\p{Script=Latin}\p{M}0-9]+)*/gu;
+const NON_ASCII_RE = /[^\x00-\x7F]/;
+const HAS_LATIN_LETTER_RE = /\p{Script=Latin}/u;
+
 function tokenizeChinese(text: string): string {
   if (!cutForSearch || !jiebaReady) {
     return intlWithBigrams(text, "zh") ?? tokenizeCjkChars(text, CJK_CHAR_RE);
   }
-  const words: string[] = cutForSearch(text, true);
-  return words.join(" ").replace(/\s+/g, " ").trim();
+  const out: string[] = [];
+  let last = 0;
+  for (const m of text.matchAll(LATIN_WORD_RE)) {
+    const word = m[0];
+    if (!NON_ASCII_RE.test(word) || !HAS_LATIN_LETTER_RE.test(word)) continue;
+    const start = m.index ?? 0;
+    if (start > last) out.push(...cutForSearch(text.slice(last, start), true));
+    out.push(word);
+    last = start + word.length;
+  }
+  if (last < text.length) out.push(...cutForSearch(text.slice(last), true));
+  return out.join(" ").replace(/\s+/g, " ").trim();
 }
 
 function tokenizeJapanese(text: string): string {
