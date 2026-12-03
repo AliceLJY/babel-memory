@@ -42,10 +42,27 @@ describe("detectLanguage threshold boundaries", () => {
     expect(detectLanguage("東京都庁新宿区西の")).toBe("ja");
   });
 
-  test.failing("SUSPECTED BUG: halfwidth katakana is not recognized as Japanese", () => {
-    // tokenizeForFts NFKC-folds halfwidth kana (U+FF65–FF9F), but
-    // detectLanguage counts only U+30A0–30FF, so pure halfwidth input → "en".
+  // Fixed: tokenizeForFts NFKC-folds halfwidth kana (U+FF66–FF9F), but
+  // detectLanguage used to count only U+30A0–30FF, so pure halfwidth input → "en".
+  test("halfwidth katakana is recognized as Japanese", () => {
     expect(detectLanguage("ｶﾀｶﾅﾃｷｽﾄ")).toBe("ja");
+  });
+
+  test("halfwidth katakana gives the same language as its NFKC-folded fullwidth form", () => {
+    // includes the boundary pair around the 0.1 kana threshold
+    for (const s of ["ｶﾀｶﾅﾃｷｽﾄ", "ﾃﾞｰﾀﾍﾞｰｽ is fast", "ｱ" + "a".repeat(8), "ｱ" + "a".repeat(9)]) {
+      expect(detectLanguage(s)).toBe(detectLanguage(s.normalize("NFKC")));
+    }
+    // without voiced marks (ﾞ ﾟ fold two chars into one) the ratio is identical
+    const s = "ｶﾀｶﾅ" + "abcdef";
+    expect(detectLanguageDetailed(s).scripts.ja).toBeCloseTo(
+      detectLanguageDetailed(s.normalize("NFKC")).scripts.ja,
+      10
+    );
+  });
+
+  test("the halfwidth middle dot (U+FF65) is punctuation, not kana", () => {
+    expect(detectLanguage("･" + "a".repeat(5))).toBe("en");
   });
 });
 

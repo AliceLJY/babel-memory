@@ -2,7 +2,9 @@ export type Language = "zh" | "ja" | "ko" | "th" | "ar" | "hi" | "ru" | "en";
 
 // Unicode ranges for script detection
 const HIRAGANA_RE = /[぀-ゟ]/g;
-const KATAKANA_RE = /[゠-ヿ]/g;
+// Includes halfwidth katakana (U+FF66–FF9F): tokenizeForFts() NFKC-folds
+// them into regular katakana, so detection must count them as kana too.
+const KATAKANA_RE = /[゠-ヿ\uFF66-\uFF9F]/g;
 const HANGUL_RE = /[가-힯ᄀ-ᇿ㄰-㆏]/g;
 const CJK_UNIFIED_RE = /[一-鿿㐀-䶿豈-﫿]/g;
 const THAI_RE = /[฀-๿]/g;
