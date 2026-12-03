@@ -351,8 +351,11 @@ const EMOJI_SEQ =
 const EMOJI_PROBE_RE = new RegExp(EMOJI_SEQ, "u");
 // A run of emoji and the spaces/tabs around it collapse to one space, so
 // "mag 😀 sehr" becomes "mag sehr" on passthrough routes too.
+// The lookbehind lets a match start only at the first character of a
+// space/tab run: without it every position inside a long run is retried
+// and the replace is quadratic in the run length.
 const EMOJI_WITH_SPACES_RE = new RegExp(
-  `[ \\t]*(?:${EMOJI_SEQ})(?:[ \\t]*(?:${EMOJI_SEQ}))*[ \\t]*`,
+  `(?<![ \\t])[ \\t]*(?:${EMOJI_SEQ})(?:[ \\t]*(?:${EMOJI_SEQ}))*[ \\t]*`,
   "gu"
 );
 

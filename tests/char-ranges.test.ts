@@ -229,3 +229,14 @@ describe("emoji are dropped on every route", () => {
     for (const t of tokenizeForFts("苹果 🍎", "zh").split(" ")) expect(doc).toContain(t);
   });
 });
+
+describe("emoji removal stays linear on long whitespace runs", () => {
+  test("an emoji plus a long space run not touching it tokenizes quickly", () => {
+    const text = "😀x" + " ".repeat(50_000) + "x";
+    const t0 = performance.now();
+    const out = tokenizeForFts(text, "xx");
+    const ms = performance.now() - t0;
+    expect(out.startsWith("x")).toBe(true);
+    expect(ms).toBeLessThan(500);
+  });
+});
