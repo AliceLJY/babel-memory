@@ -472,9 +472,27 @@ function tokenizeThai(text: string): string {
 function tokenizeSnowball(text: string, lang: string): string {
   const stemmer = getSnowballStemmer(lang);
   if (!stemmer) {
-    // Fallback: passthrough
-    return text;
+    // Fallback: passthrough, but embedded CJK/Hangul/Thai runs still get
+    // segmented, exactly as on the en / unknown route.
+    return NONLATIN_RUN_PROBE_RE.test(text) ? tokenizeMixedScript(text) : text;
   }
+  if (!NONLATIN_RUN_PROBE_RE.test(text)) return stemWords(text, lang, stemmer);
+  // A CJK/Hangul/Thai island inside German/French/... text ("das Modell
+  // 机器学习 trainiert") has no spaces to split on, so it used to survive as
+  // one token and a query for "机器" could never hit it. Split into
+  // same-script runs: islands get their own tokenizer, the rest is stemmed.
+  // With one capture group, split() puts the captured runs at odd indices.
+  const parts = text.split(SCRIPT_RUN_SPLIT_RE);
+  const out: string[] = [];
+  parts.forEach((part, i) => {
+    if (!part) return;
+    const tokens = i % 2 === 1 ? tokenizeMixedScript(part) : stemWords(part, lang, stemmer);
+    if (tokens) out.push(tokens);
+  });
+  return out.join(" ");
+}
+
+function stemWords(text: string, lang: string, stemmer: SnowballStemmer): string {
   // Snowball expects individual normalized words. Splitting only on
   // whitespace leaves punctuation attached ("word,"), which many
   // algorithms return unchanged. Locale-aware lowercasing also keeps
