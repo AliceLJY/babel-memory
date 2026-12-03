@@ -92,6 +92,22 @@ describe("language code routing: Latin words inside the zh route", () => {
     expect(tokenizeForFts("学习C++和C#很难", "zh")).toBe("学习 C++ 和 C# 很难");
     expect(tokenizeForFts("node.js 和 Vue3 项目", "zh")).toBe("node . js 和 Vue3 项目");
   });
+
+  test("a curly apostrophe alone does not lift an ASCII word: same word tokens as the straight form", () => {
+    // Only a non-ASCII letter or mark lifts a word out of jieba; "’" is
+    // punctuation. Straight-apostrophe outputs are pinned to the pre-fix
+    // (c0a3766) results; the curly forms differ only in the "’" token itself.
+    const words = (s: string) => s.split(" ").filter((t) => /[\p{L}\p{N}]/u.test(t));
+    const pairs = [
+      ["我觉得 it’s fine", "我觉得 it's fine", "我 觉得 it ' s fine"],
+      ["她说 don’t worry 没事", "她说 don't worry 没事", "她 说 don ' t worry 没事"],
+      ["it’s a curly apostrophe and don’t forget", "it's a curly apostrophe and don't forget", "it ' s a curly apostrophe and don ' t forget"],
+    ];
+    for (const [curly, straight, baseline] of pairs) {
+      expect(tokenizeForFts(straight, "zh")).toBe(baseline);
+      expect(words(tokenizeForFts(curly, "zh"))).toEqual(words(baseline));
+    }
+  });
 });
 
 describe("accented Latin words: same tokens with and without jieba", () => {

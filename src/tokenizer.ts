@@ -415,9 +415,11 @@ function tokenizeMixedScript(text: string): string {
 // tiers keep the word whole. Words that contain a non-ASCII letter or mark
 // are therefore lifted out before jieba runs; pure-ASCII words still go
 // through jieba unchanged (it already keeps "TypeScript", "Vue3" whole).
+// Only a non-ASCII letter or mark counts: a curly apostrophe is punctuation,
+// so "it’s" goes to jieba exactly like "it's" (same word tokens).
 const LATIN_WORD_RE =
   /[\p{Script=Latin}\p{M}0-9]+(?:['’][\p{Script=Latin}\p{M}0-9]+)*/gu;
-const NON_ASCII_RE = /[^\x00-\x7F]/;
+const NON_ASCII_LETTER_RE = /(?![\x00-\x7F])[\p{L}\p{M}]/u;
 const HAS_LATIN_LETTER_RE = /\p{Script=Latin}/u;
 
 function tokenizeChinese(text: string): string {
@@ -428,7 +430,7 @@ function tokenizeChinese(text: string): string {
   let last = 0;
   for (const m of text.matchAll(LATIN_WORD_RE)) {
     const word = m[0];
-    if (!NON_ASCII_RE.test(word) || !HAS_LATIN_LETTER_RE.test(word)) continue;
+    if (!NON_ASCII_LETTER_RE.test(word) || !HAS_LATIN_LETTER_RE.test(word)) continue;
     const start = m.index ?? 0;
     if (start > last) out.push(...cutForSearch(text.slice(last, start), true));
     out.push(word);
