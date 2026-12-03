@@ -66,6 +66,12 @@ check(
 const de = tokenizeForFts("Maschinelles Lernen verbessert", "de");
 check("snowball language passthrough without package", de.length > 0);
 
+const deIsland = tokenizeForFts("Wir haben das Modell 机器学习 trainiert", "de");
+check("CJK island inside de text is segmented without snowball-stemmers", !deIsland.includes("机器学习"), deIsland);
+
+const zhAccent = tokenizeForFts("我喜欢 café 和 Müller 的书", "zh").split(" ");
+check("accented Latin words stay whole on the zh fallback tier", zhAccent.includes("café") && zhAccent.includes("Müller"), zhAccent.join(" "));
+
 if (failed > 0) {
   console.error(`\n${failed} smoke check(s) failed`);
   process.exit(1);
