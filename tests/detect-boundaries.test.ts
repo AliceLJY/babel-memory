@@ -103,13 +103,18 @@ describe("detectLanguageDetailed isMixed boundaries", () => {
     expect(Object.values(d.scripts).every((v) => v === 0)).toBe(true);
   });
 
-  test.failing("SUSPECTED BUG: empty input returns scripts: {} instead of the documented key set", () => {
-    // "!!!" returns all eight keys at 0; "" returns {} — a caller reading
-    // d.scripts.cjk gets undefined only for the empty string.
-    const d = detectLanguageDetailed("");
-    expect(Object.keys(d.scripts).sort()).toEqual(
-      ["ar", "cjk", "hi", "ja", "ko", "latin", "ru", "th"]
-    );
+  // Fixed: "!!!" returned all eight keys at 0 but "" returned {} — a caller
+  // reading d.scripts.cjk got undefined only for the empty string.
+  test("empty and whitespace-only input return the documented key set at 0", () => {
+    for (const input of ["", "   ", "\n\t"]) {
+      const d = detectLanguageDetailed(input);
+      expect(d.language).toBe("en");
+      expect(d.isMixed).toBe(false);
+      expect(Object.keys(d.scripts).sort()).toEqual(
+        ["ar", "cjk", "hi", "ja", "ko", "latin", "ru", "th"]
+      );
+      expect(Object.values(d.scripts).every((v) => v === 0)).toBe(true);
+    }
   });
 });
 

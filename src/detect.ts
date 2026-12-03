@@ -152,10 +152,10 @@ const SEGMENTED_SCRIPTS = new Set(["cjk", "ja", "ko", "th"]);
  * CN/EN (or JA/EN) mixing is the norm rather than the exception.
  */
 export function detectLanguageDetailed(text: string): LanguageDetail {
-  if (!text || text.trim().length === 0) {
-    return { language: "en", scripts: {}, isMixed: false };
-  }
-  const c = countScripts(text);
+  // Empty / whitespace-only input goes through the same path as any other
+  // text with no letters ("!!!"): every documented key is present at 0.
+  // (It used to return scripts: {}, so d.scripts.cjk was undefined only here.)
+  const c = countScripts(text || "");
   const language = primaryLanguage(c);
   const total = c.total || 1;
   const scripts: Record<string, number> = {
