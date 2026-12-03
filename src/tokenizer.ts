@@ -341,12 +341,13 @@ export function tokenizeForFts(
 // tokenizer that emits words (Snowball, ICU) dropped them while jieba,
 // kuromoji, the Korean syllable split and passthrough kept them.
 // One emoji = an emoji-presentation character, a text-default pictograph
-// forced to emoji with U+FE0F, a regional-indicator flag letter, or a keycap
-// ("1️⃣"), plus the skin-tone modifiers, variation selectors, tag
-// characters and ZWJ-joined pictographs that belong to it. No ASCII
-// character matches, so pure-ASCII text is never touched.
+// forced to emoji with U+FE0F, a text-default pictograph that starts a ZWJ
+// sequence without U+FE0F ("🏳‍🌈", "❤‍🔥"), a regional-indicator flag
+// letter, or a keycap ("1️⃣"), plus the skin-tone modifiers, variation
+// selectors, tag characters and ZWJ-joined pictographs that belong to it.
+// No ASCII character matches, so pure-ASCII text is never touched.
 const EMOJI_SEQ =
-  "(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Regional_Indicator}|[#*0-9]\\uFE0F?\\u20E3)" +
+  "(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Extended_Pictographic}(?=\\u200D)|\\p{Regional_Indicator}|[#*0-9]\\uFE0F?\\u20E3)" +
   "(?:\\p{Emoji_Modifier}|\\uFE0F|\\u20E3|[\\u{E0020}-\\u{E007F}]|\\u200D(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic})\\uFE0F?)*";
 const EMOJI_PROBE_RE = new RegExp(EMOJI_SEQ, "u");
 // A run of emoji and the spaces/tabs around it collapse to one space, so

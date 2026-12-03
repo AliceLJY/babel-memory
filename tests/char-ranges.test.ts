@@ -240,3 +240,26 @@ describe("emoji removal stays linear on long whitespace runs", () => {
     expect(ms).toBeLessThan(500);
   });
 });
+
+describe("ZWJ sequences that start with a text-style pictograph are dropped whole", () => {
+  beforeAll(async () => {
+    await initTokenizer();
+  });
+
+  // Minimally-qualified forms: the first pictograph has no U+FE0F.
+  const SEQS = [
+    "\u{1F3F3}‍\u{1F308}", // rainbow flag
+    "❤‍\u{1F525}", // heart on fire
+    "\u{1F441}‍\u{1F5E8}", // eye in speech bubble
+    "\u{1F575}‍♂️", // man detective
+    "⛓‍\u{1F4A5}", // broken chain
+  ];
+
+  test.each(SEQS)("%s leaves no pictograph or joiner behind", (seq) => {
+    for (const lang of ["zh", "ja", "ko", "de", "en", "xx"]) {
+      const out = tokenizeForFts(`前${seq}后`, lang);
+      expect(out).toBe(tokenizeForFts("前 后", lang));
+      expect(out).not.toMatch(/\p{Extended_Pictographic}|‍|️/u);
+    }
+  });
+});
