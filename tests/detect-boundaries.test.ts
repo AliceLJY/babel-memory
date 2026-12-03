@@ -3,6 +3,7 @@ import {
   detectLanguage,
   detectLanguageDetailed,
   detectLanguageExtended,
+  detectLanguageExtendedWith,
   loadTinyld,
 } from "../src/detect";
 
@@ -132,12 +133,80 @@ describe("detectLanguageExtended contract", () => {
     expect(detectLanguageExtended("Das ist ein guter Tag")).toBe("de");
   });
 
-  test.failing("SUSPECTED BUG: Latin-dominant text with a small CJK island is refined into a CJK code by tinyld", () => {
-    // detectLanguage() → "en" (ideographs 4/42 < 0.15), then tinyld sees the
-    // ideographs and answers "zh"; the text then goes through jieba, which
-    // shatters "für" into "f ü r" and loses German stemming.
+  // Fixed: detectLanguage() → "en" (ideographs 4/69 < 0.15), then tinyld saw
+  // the ideographs and answered "zh"; the German text then went through jieba
+  // and lost German stemming. tinyld can no longer return a script-decided
+  // code for text the ratio rules classified as "en". This holds by
+  // construction, whatever a given tinyld version answers for this sentence.
+  test("Latin-dominant text with a small CJK island is never refined into a script-decided code", () => {
     const s = "Wir haben gestern das neue Modell für 机器学习 mit vielen Daten trainiert und getestet";
     expect(detectLanguage(s)).toBe("en");
-    expect(["zh", "ja", "ko"]).not.toContain(detectLanguageExtended(s));
+    expect(["zh", "ja", "ko", "th", "ar", "hi", "ru"]).not.toContain(detectLanguageExtended(s));
+  });
+});
+
+// The refinement rule, tested with stand-in detectors and inputs whose script
+// ratios are fixed by construction — no dependence on what tinyld answers for
+// any particular sentence.
+describe("detectLanguageExtended refinement rule (stand-in detector)", () => {
+  const SCRIPT_DECIDED = ["zh", "ja", "ko", "th", "ar", "hi", "ru"];
+  const calls: string[] = [];
+  // Worst case: answers "zh" whenever it sees a single ideograph, "ja" for
+  // kana, "ko" for Hangul, else "de".
+  const greedy = (t: string) => {
+    calls.push(t);
+    if (/[一-鿿]/.test(t)) return "zh";
+    if (/[぀-ヿ]/.test(t)) return "ja";
+    if (/[가-힯]/.test(t)) return "ko";
+    return "de";
+  };
+  const latin = (n: number) => "a".repeat(n);
+
+  test("ideographs below and exactly at 0.15 → Latin answer from the Latin remainder", () => {
+    for (const [han, lat] of [[1, 39], [2, 38], [3, 17]] as const) {
+      const s = `${latin(lat)} ${"中".repeat(han)}`; // han/(han+lat) ≤ 0.15
+      expect(detectLanguage(s)).toBe("en");
+      calls.length = 0;
+      expect(detectLanguageExtendedWith(s, greedy)).toBe("de");
+      // second call saw the text with the ideographs blanked out
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).not.toMatch(/[一-鿿]/);
+    }
+  });
+
+  test("ideographs just above 0.15 → zh from the ratio rules, detector never asked", () => {
+    const s = `${latin(16)} ${"中".repeat(3)}`; // 3/19
+    calls.length = 0;
+    expect(detectLanguageExtendedWith(s, greedy)).toBe("zh");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("kana and Hangul at exactly 0.1 → Latin answer, just above → ja / ko", () => {
+    expect(detectLanguageExtendedWith(`${latin(9)} あ`, greedy)).toBe("de");
+    expect(detectLanguageExtendedWith(`${latin(8)} あ`, greedy)).toBe("ja");
+    expect(detectLanguageExtendedWith(`${latin(9)} 한`, greedy)).toBe("de");
+    expect(detectLanguageExtendedWith(`${latin(8)} 한`, greedy)).toBe("ko");
+  });
+
+  test("a detector that insists on a script-decided code even for the Latin remainder → en", () => {
+    for (const code of SCRIPT_DECIDED) {
+      expect(detectLanguageExtendedWith(`${latin(39)} 中`, () => code)).toBe("en");
+      // pure Latin text: nothing to strip, so the contradiction falls back too
+      expect(detectLanguageExtendedWith(latin(20), () => code)).toBe("en");
+    }
+  });
+
+  test("non-script-decided answers pass through unchanged (incl. other scripts like el)", () => {
+    expect(detectLanguageExtendedWith(latin(20), () => "fr")).toBe("fr");
+    expect(detectLanguageExtendedWith("Ελληνικά κείμενα", () => "el")).toBe("el");
+  });
+
+  test("empty answer or a throwing detector → en", () => {
+    expect(detectLanguageExtendedWith(latin(20), () => "")).toBe("en");
+    expect(
+      detectLanguageExtendedWith(latin(20), () => {
+        throw new Error("boom");
+      })
+    ).toBe("en");
   });
 });

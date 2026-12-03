@@ -230,7 +230,7 @@ babel-memory **绝不会**因缺少可选包而崩溃。每种语言都有**三�
 
 `tokenizeForFts` 也接受任何 Snowball 语言代码（如 `"de"`、`"fr"`、`"es"`）作为字符串参数。
 
-> **关于 script 检测的局限**：`detectLanguage` 无法区分共用拉丁字母的语言——德语、法语、西班牙语都会返回 `"en"`。这正是 `detectLanguageExtended` + 可选包 `tinyld` 存在的意义：装上它，拉丁字母语言就能自动识别，补全"自动检测 → Snowball 词干提取"的闭环。繁体中文说明：ICU 和 jieba 都能处理繁体文本，但 jieba 词典以简体为主；简繁混合语料建议先用外部工具（OpenCC）归一化再索引。
+> **关于 script 检测的局限**：`detectLanguage` 无法区分共用拉丁字母的语言——德语、法语、西班牙语都会返回 `"en"`。这正是 `detectLanguageExtended` + 可选包 `tinyld` 存在的意义：装上它，拉丁字母语言就能自动识别，补全"自动检测 → Snowball 词干提取"的闭环。tinyld 只在文字比例分不出来的语言之间做选择：对 `detectLanguage` 判为 `en` 的文本，它不会返回 `zh`/`ja`/`ko`/`th`/`ar`/`hi`/`ru`，所以夹了一小段「机器学习」的德语句子仍判为 `de`（那一小段中文照样会在 `de` 路由里被切词）。繁体中文说明：ICU 和 jieba 都能处理繁体文本，但 jieba 词典以简体为主；简繁混合语料建议先用外部工具（OpenCC）归一化再索引。
 
 ## 支持的语言
 
