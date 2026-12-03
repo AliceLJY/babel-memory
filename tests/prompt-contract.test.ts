@@ -64,15 +64,28 @@ describe("session prompt contract", () => {
     }
   });
 
-  test.failing("SUSPECTED BUG: dimensionLabels is a shared module object — mutating one result leaks into later calls", () => {
-    const first = getSessionPrompt("en");
-    const original = first.dimensionLabels.user_intent;
-    try {
-      (first.dimensionLabels as Record<string, string>).user_intent = "MUTATED";
-      // actual: "MUTATED" for en, and also for ko (same object)
-      expect(getSessionPrompt("en").dimensionLabels.user_intent).toBe(original);
-    } finally {
-      (first.dimensionLabels as Record<string, string>).user_intent = original;
+  // Fixed: dimensionLabels used to be the shared module object, so mutating
+  // one result leaked into later calls (and into ko, which reuses en).
+  test("dimensionLabels is a fresh copy per call — mutating one result does not leak", () => {
+    for (const lang of ["en", "zh", "ja", "ko"]) {
+      const first = getSessionPrompt(lang);
+      const labels = first.dimensionLabels as Record<string, string>;
+      const original = labels.user_intent;
+      try {
+        labels.user_intent = "MUTATED";
+        expect(getSessionPrompt(lang).dimensionLabels.user_intent).toBe(original);
+        expect(getSessionPrompt("en").dimensionLabels.user_intent).not.toBe("MUTATED");
+      } finally {
+        // only matters if the copy regresses: keep other tests clean
+        labels.user_intent = original;
+      }
     }
+  });
+
+  test("each call returns an equal but distinct labels object", () => {
+    const a = getSessionPrompt("en");
+    const b = getSessionPrompt("en");
+    expect(a.dimensionLabels).not.toBe(b.dimensionLabels);
+    expect(a.dimensionLabels).toEqual(b.dimensionLabels);
   });
 });
