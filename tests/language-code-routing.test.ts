@@ -38,22 +38,26 @@ describe("language code routing: unknown / malformed codes", () => {
     expect(b).toBe(a);
   });
 
-  // ── Suspected bug: Object.prototype keys leak into the lookup tables ──
-  // STOPWORD_TABLES[lang] and SNOWBALL_LANG_MAP[lang] are plain object
-  // lookups, so "constructor", "toString", "__proto__" ... resolve to
-  // inherited members instead of undefined.
+  // Fixed: Object.prototype keys used to leak into the lookup tables.
+  // STOPWORD_TABLES[lang] and SNOWBALL_LANG_MAP[lang] were plain object
+  // lookups, so "constructor", "toString", "__proto__" ... resolved to
+  // inherited members instead of undefined. Both now check own keys only.
   for (const code of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
-    test.failing(`SUSPECTED BUG: removeStopwords with code '${code}' throws instead of returning tokens`, () => {
-      // actual: TypeError "table.has is not a function"
+    test(`removeStopwords with code '${code}' returns tokens instead of throwing`, () => {
+      // was: TypeError "table.has is not a function"
       expect(() => tokenizeForFts(MIXED, code, { removeStopwords: true })).not.toThrow();
+      // no stopword table for these codes → same output as without the option
+      expect(tokenizeForFts(MIXED, code, { removeStopwords: true })).toBe(tokenizeForFts(MIXED, code));
     });
   }
 
-  test.failing("SUSPECTED BUG: code 'toString' skips mixed-script routing that every other unknown code gets", () => {
-    // actual: "I like 机器学习 a lot" (island left glued) because
-    // SNOWBALL_LANG_MAP["toString"] is truthy and routes into the
-    // Snowball branch, which then falls back to passthrough.
-    expect(tokenizeForFts(MIXED, "toString")).toBe(tokenizeForFts(MIXED, "xx"));
+  test("prototype-named codes get the same mixed-script routing as any other unknown code", () => {
+    // was: "I like 机器学习 a lot" for 'toString' (island left glued) because
+    // SNOWBALL_LANG_MAP["toString"] was truthy and routed into the Snowball
+    // branch, which then fell back to passthrough.
+    for (const code of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(tokenizeForFts(MIXED, code)).toBe(tokenizeForFts(MIXED, "xx"));
+    }
   });
 });
 

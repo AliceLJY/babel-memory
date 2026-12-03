@@ -51,6 +51,15 @@ const SNOWBALL_LANG_MAP: Record<string, string> = {
   cs: "czech",
 };
 
+// Language codes are free-form caller input; only own keys count, so
+// "toString" / "constructor" / "__proto__" are unknown codes, not
+// inherited members that look truthy.
+function snowballAlgorithmFor(lang: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(SNOWBALL_LANG_MAP, lang)
+    ? SNOWBALL_LANG_MAP[lang]
+    : undefined;
+}
+
 // ── Unicode character ranges ─────────────────────────────────────────
 const CJK_CHAR_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/;
 const JA_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF]/;
@@ -200,7 +209,7 @@ async function loadSnowball(): Promise<boolean> {
 }
 
 function getSnowballStemmer(lang: string): SnowballStemmer | null {
-  const algoName = SNOWBALL_LANG_MAP[lang];
+  const algoName = snowballAlgorithmFor(lang);
   if (!algoName) return null;
 
   // Check cache
@@ -256,7 +265,7 @@ export async function initTokenizer(opts?: InitOptions): Promise<void> {
   if (!langs || langs.has("zh")) tasks.push(loadJieba());
   if (!langs || langs.has("ja")) tasks.push(loadKuromoji());
   if (!langs || langs.has("th")) tasks.push(loadWordcut());
-  if (!langs || [...langs].some((l) => SNOWBALL_LANG_MAP[l])) {
+  if (!langs || [...langs].some((l) => snowballAlgorithmFor(l))) {
     tasks.push(loadSnowball());
   }
   await Promise.allSettled(tasks);
@@ -343,7 +352,7 @@ function routeTokenize(text: string, language: Language | string): string {
   }
 
   // Snowball-supported languages
-  if (SNOWBALL_LANG_MAP[language]) {
+  if (snowballAlgorithmFor(language)) {
     return tokenizeSnowball(text, language);
   }
 
