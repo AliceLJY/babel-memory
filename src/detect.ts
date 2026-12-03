@@ -1,17 +1,17 @@
 export type Language = "zh" | "ja" | "ko" | "th" | "ar" | "hi" | "ru" | "en";
 
 // Unicode ranges for script detection
-const HIRAGANA_RE = /[぀-ゟ]/g;
+const HIRAGANA_RE = /[\u3040-\u309F]/g;
 // Includes halfwidth katakana (U+FF66–FF9F): tokenizeForFts() NFKC-folds
 // them into regular katakana, so detection must count them as kana too.
-const KATAKANA_RE = /[゠-ヿ\uFF66-\uFF9F]/g;
-const HANGUL_RE = /[가-힯ᄀ-ᇿ㄰-㆏]/g;
-const CJK_UNIFIED_RE = /[一-鿿㐀-䶿豈-﫿]/g;
-const THAI_RE = /[฀-๿]/g;
-const ARABIC_RE = /[؀-ۿݐ-ݿࢠ-ࣿ]/g;
-const DEVANAGARI_RE = /[ऀ-ॿ]/g;
-const CYRILLIC_RE = /[Ѐ-ӿ]/g;
-const LATIN_RE = /[A-Za-zÀ-ɏ]/g;
+const KATAKANA_RE = /[\u30A0-\u30FF\uFF66-\uFF9F]/g;
+const HANGUL_RE = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/g;
+const CJK_UNIFIED_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/g;
+const THAI_RE = /[\u0E00-\u0E7F]/g;
+const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/g;
+const DEVANAGARI_RE = /[\u0900-\u097F]/g;
+const CYRILLIC_RE = /[\u0400-\u04FF]/g;
+const LATIN_RE = /[A-Za-z\u00C0-\u024F]/g;
 
 interface ScriptCounts {
   total: number;
@@ -107,7 +107,7 @@ const SCRIPT_DECIDED_CODES = new Set<string>(["zh", "ja", "ko", "th", "ar", "hi"
 
 // Every character class countScripts() counts, except Latin.
 const COUNTED_NON_LATIN_RE =
-  /[぀-ゟ゠-ヿ\uFF66-\uFF9F가-힯ᄀ-ᇿ㄰-㆏一-鿿㐀-䶿豈-﫿฀-๿؀-ۿݐ-ݿࢠ-ࣿऀ-ॿЀ-ӿ]+/g;
+  /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u0E00-\u0E7F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u0400-\u04FF]+/g;
 
 // Latin-looking runs that are not prose: URLs, file paths, e-mail addresses,
 // file names / dotted chains ("tokenizer.ts", "docs.python.org"), and code

@@ -102,7 +102,7 @@ export function segmentWithIntl(text: string, locale: string): string | null {
 }
 
 // Tokens made entirely of CJK ideographs / kana
-const CJK_TOKEN_RE = /^[一-鿿㐀-䶿豈-﫿぀-ゟ゠-ヿ]+$/;
+const CJK_TOKEN_RE = /^[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF]+$/;
 
 /**
  * ICU segmentation + bigram expansion for zh/ja.
@@ -293,7 +293,8 @@ export interface TokenizeOptions {
 /**
  * Pre-tokenize text for BM25 FTS indexing.
  *
- * Input is NFKC-normalized first (fullwidth→ASCII, halfwidth kana→fullwidth),
+ * Emoji are dropped first, on every route (they are symbols, not words).
+ * Input is then NFKC-normalized (fullwidth→ASCII, halfwidth kana→fullwidth),
  * then routed by language:
  * - zh: jieba search-mode segmentation (fallback: ICU+bigrams, then char split)
  * - ja: kuromoji segmentation (fallback: ICU+bigrams, then char split)
@@ -312,10 +313,13 @@ export function tokenizeForFts(
 ): string {
   if (!text) return "";
 
-  // Unicode normalization: fold fullwidth Latin/digits, halfwidth kana,
+  // Emoji go first (see dropEmoji), before NFKC can turn an enclosed
+  // ideograph emoji ("🈁", "㊗️") into ordinary letters. Then Unicode
+  // normalization: fold fullwidth Latin/digits, halfwidth kana,
   // compatibility forms — the same folding ES/Lucene ICU analyzers do
   // before tokenization.
-  text = text.normalize("NFKC");
+  text = dropEmoji(text).normalize("NFKC");
+  if (!text) return "";
 
   const result = routeTokenize(text, language);
   if (!opts?.removeStopwords) return result;
@@ -328,6 +332,37 @@ export function tokenizeForFts(
     .split(/\s+/)
     .filter((t) => t && !table.has(t.toLowerCase()) && !table.has(t))
     .join(" ");
+}
+
+// ── Emoji ────────────────────────────────────────────────────────────
+// Emoji are symbols, not words, and are dropped on every route before any
+// tokenizer sees them, so the answer never depends on which tokenizer the
+// language code (or the installed packages) picked. Without this, a
+// tokenizer that emits words (Snowball, ICU) dropped them while jieba,
+// kuromoji, the Korean syllable split and passthrough kept them.
+// One emoji = an emoji-presentation character, a text-default pictograph
+// forced to emoji with U+FE0F, a text-default pictograph that starts a ZWJ
+// sequence without U+FE0F ("🏳‍🌈", "❤‍🔥"), a regional-indicator flag
+// letter, or a keycap ("1️⃣"), plus the skin-tone modifiers, variation
+// selectors, tag characters and ZWJ-joined pictographs that belong to it.
+// No ASCII character matches, so pure-ASCII text is never touched.
+const EMOJI_SEQ =
+  "(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Extended_Pictographic}(?=\\u200D)|\\p{Regional_Indicator}|[#*0-9]\\uFE0F?\\u20E3)" +
+  "(?:\\p{Emoji_Modifier}|\\uFE0F|\\u20E3|[\\u{E0020}-\\u{E007F}]|\\u200D(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic})\\uFE0F?)*";
+const EMOJI_PROBE_RE = new RegExp(EMOJI_SEQ, "u");
+// A run of emoji and the spaces/tabs around it collapse to one space, so
+// "mag 😀 sehr" becomes "mag sehr" on passthrough routes too.
+// The lookbehind lets a match start only at the first character of a
+// space/tab run: without it every position inside a long run is retried
+// and the replace is quadratic in the run length.
+const EMOJI_WITH_SPACES_RE = new RegExp(
+  `(?<![ \\t])[ \\t]*(?:${EMOJI_SEQ})(?:[ \\t]*(?:${EMOJI_SEQ}))*[ \\t]*`,
+  "gu"
+);
+
+function dropEmoji(text: string): string {
+  if (!EMOJI_PROBE_RE.test(text)) return text;
+  return text.replace(EMOJI_WITH_SPACES_RE, " ").trim();
 }
 
 function routeTokenize(text: string, language: Language | string): string {
@@ -376,12 +411,12 @@ function routeTokenize(text: string, language: Language | string): string {
 // One capture group with three alternations: CJK+kana run | Hangul run | Thai run.
 // Kana and kanji stay in ONE run so Japanese words aren't torn apart.
 const SCRIPT_RUN_SPLIT_RE =
-  /([一-鿿㐀-䶿豈-﫿぀-ゟ゠-ヿ]+|[가-힯ᄀ-ᇿ㄰-㆏]+|[฀-๿]+)/g;
+  /([\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF]+|[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]+|[\u0E00-\u0E7F]+)/g;
 const NONLATIN_RUN_PROBE_RE =
-  /[一-鿿㐀-䶿豈-﫿぀-ゟ゠-ヿ가-힯ᄀ-ᇿ㄰-㆏฀-๿]/;
-const RUN_HAS_KANA_RE = /[぀-ゟ゠-ヿ]/;
-const RUN_IS_HANGUL_RE = /^[가-힯ᄀ-ᇿ㄰-㆏]+$/;
-const RUN_IS_THAI_RE = /^[฀-๿]+$/;
+  /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u0E00-\u0E7F]/;
+const RUN_HAS_KANA_RE = /[\u3040-\u309F\u30A0-\u30FF]/;
+const RUN_IS_HANGUL_RE = /^[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]+$/;
+const RUN_IS_THAI_RE = /^[\u0E00-\u0E7F]+$/;
 const SNOWBALL_WORD_RE = /[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu;
 
 function tokenizeMixedScript(text: string): string {
