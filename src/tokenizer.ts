@@ -322,8 +322,10 @@ export function tokenizeForFts(
 
   const table = getStopwords(typeof language === "string" ? language : String(language));
   if (!table) return result;
+  // Split on any whitespace: the en / unknown route is passthrough, so a
+  // newline or tab can still sit between words ("the\ncat") here.
   return result
-    .split(" ")
+    .split(/\s+/)
     .filter((t) => t && !table.has(t.toLowerCase()) && !table.has(t))
     .join(" ");
 }

@@ -68,10 +68,16 @@ describe("stopword removal edges", () => {
     expect(tokenizeForFts("프로젝트", "ko", { removeStopwords: true })).toBe("프 로 젝 트");
   });
 
-  test.failing("SUSPECTED BUG: en stopwords separated by newline or tab are not removed", () => {
-    // en is passthrough and the filter splits on " " only, so
-    // "the\ncat" is one token and survives intact.
+  // Fixed: en is passthrough and the filter used to split on " " only, so
+  // "the\ncat" was one token and survived intact.
+  test("en stopwords separated by newline or tab are removed", () => {
     const out = tokenizeForFts("the\ncat and\tthe dog", "en", { removeStopwords: true });
     expect(out.split(/\s+/)).not.toContain("the");
+    expect(out.split(/\s+/)).not.toContain("and");
+    expect(out).toBe("cat dog");
+  });
+
+  test("with removeStopwords, any whitespace run in the output becomes one space", () => {
+    expect(tokenizeForFts("cat\r\n\u00a0dog\u3000bird", "en", { removeStopwords: true })).toBe("cat dog bird");
   });
 });
