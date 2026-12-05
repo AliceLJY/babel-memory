@@ -190,6 +190,12 @@ Japanese uses kanji (CJK characters). Naive CJK detection would misclassify Japa
 7. CJK Ideographs without Japanese/Korean markers? → Chinese
 8. Default → English
 
+### Emoji, symbols and extension-area ideographs
+
+- **Emoji and pictographic symbols are dropped on every route**, before NFKC and before any tokenizer runs: 😀, flags, keycaps, and also text-style symbols such as ❤ ☀ ★ ♪ ✓ ▶ © ™, with or without a variation selector (U+FE0F / U+FE0E). `我❤你`, `我❤️你` and `我★你` all tokenize like `我 你`, so index and query agree whichever form was typed. This step leaves alone the symbols that NFKC turns into letters or units (Ⓐ → `A`, ① → `1`, ㎏ → `kg`, ℃ → `°C`, № → `No`), box-drawing characters (├──), math operators and plain arrows (± ∑ →), currency and every ASCII character; what happens to those afterwards still depends on the route's tokenizer (a stemming route drops `→`, a passthrough route keeps it). A few pictographic symbols that carry a letter or an ideograph go with the rest: ™ ℹ Ⓜ ㊗ ㊙. Which characters count as pictographic comes from the runtime's Unicode data, so a newer Node or Bun may drop a few more.
+- **Upgrading from 2.1.x:** text that contains these symbols or extension-area ideographs now tokenizes differently. Re-index the documents that contain them, so stored tokens and query tokens agree.
+- **Extension-area ideographs** (U+20000–U+3FFFF, e.g. 𠮷 𩸽 𰻞) count as CJK ideographs, one character each, in detection ratios, and each one becomes a token of its own on every route, also when it sits next to another one, a Latin word or a digit: `𠀋𠮷𩸽` → `𠀋 𠮷 𩸽`, `abc𠮷野家` → `abc 𠮷 野家`. jieba, kuromoji and wordcut have no dictionary entries for them, so they are cut out before those tokenizers run.
+
 ## Graceful Degradation
 
 babel-memory **never crashes** due to a missing optional package. Each language has a *three-tier* fallback chain — and since v2.1 the middle tier (ICU via `Intl.Segmenter`, built into Node 16+/Bun/Deno) gives zero-dependency installs word-level quality:

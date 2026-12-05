@@ -6,7 +6,12 @@ const HIRAGANA_RE = /[\u3040-\u309F]/g;
 // them into regular katakana, so detection must count them as kana too.
 const KATAKANA_RE = /[\u30A0-\u30FF\uFF66-\uFF9F]/g;
 const HANGUL_RE = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/g;
-const CJK_UNIFIED_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/g;
+// Ideographs: the URO, Extension A, Compatibility Ideographs, and planes 2–3
+// (U+20000–U+3FFFF: Extension B and later plus the Compatibility Ideographs
+// Supplement — every assigned character there is a CJK ideograph). The `u`
+// flag makes a plane-2/3 ideograph one match instead of two surrogate halves
+// that match nothing.
+const CJK_UNIFIED_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{3FFFF}]/gu;
 const THAI_RE = /[\u0E00-\u0E7F]/g;
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/g;
 const DEVANAGARI_RE = /[\u0900-\u097F]/g;
@@ -25,10 +30,25 @@ interface ScriptCounts {
   latin: number;
 }
 
+// Code points, not UTF-16 code units: a plane-2 ideograph is one character.
+function codePointLength(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    // Skip the low half of a well-formed surrogate pair.
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) i++;
+    }
+    n++;
+  }
+  return n;
+}
+
 function countScripts(text: string): ScriptCounts {
   const stripped = text.replace(/[\s\p{P}\p{S}\d]/gu, "");
   return {
-    total: stripped.length,
+    total: codePointLength(stripped),
     ja:
       (text.match(HIRAGANA_RE) || []).length +
       (text.match(KATAKANA_RE) || []).length,
@@ -107,7 +127,7 @@ const SCRIPT_DECIDED_CODES = new Set<string>(["zh", "ja", "ko", "th", "ar", "hi"
 
 // Every character class countScripts() counts, except Latin.
 const COUNTED_NON_LATIN_RE =
-  /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u0E00-\u0E7F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u0400-\u04FF]+/g;
+  /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{3FFFF}\u0E00-\u0E7F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u0400-\u04FF]+/gu;
 
 // Latin-looking runs that are not prose: URLs, file paths, e-mail addresses,
 // file names / dotted chains ("tokenizer.ts", "docs.python.org"), and code
@@ -117,7 +137,7 @@ const COUNTED_NON_LATIN_RE =
 // still sees the original text.
 const ASCII_RUN_RE = /[\x21-\x7E]+/g;
 const NON_PROSE_RUN_RE = /:\/\/|[\/\\@_]|[A-Za-z0-9]\.[A-Za-z0-9]|[a-z][A-Z]/;
-const HAN_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/;
+const HAN_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{3FFFF}]/u;
 const LETTER_RUN_RE = /\p{L}+/gu;
 
 // Minimum Latin remainder (after dropping non-prose runs and the non-Latin
