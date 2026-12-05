@@ -61,7 +61,12 @@ function snowballAlgorithmFor(lang: string): string | undefined {
 }
 
 // ── Unicode character ranges ─────────────────────────────────────────
-const CJK_CHAR_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/;
+// Ideograph classes include planes 2–3 (U+20000–U+3FFFF: Extension B and
+// later plus the Compatibility Ideographs Supplement — every assigned
+// character there is a CJK ideograph, e.g. "𠮷"). Those sit outside the
+// BMP, so every class that lists them needs the `u` flag: without it a
+// regex sees two surrogate halves and matches neither.
+const CJK_CHAR_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{3FFFF}]/u;
 const JA_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF]/;
 const KO_CHAR_RE = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/;
 
@@ -102,7 +107,7 @@ export function segmentWithIntl(text: string, locale: string): string | null {
 }
 
 // Tokens made entirely of CJK ideographs / kana
-const CJK_TOKEN_RE = /^[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF]+$/;
+const CJK_TOKEN_RE = /^[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{3FFFF}\u3040-\u309F\u30A0-\u30FF]+$/u;
 
 /**
  * ICU segmentation + bigram expansion for zh/ja.
@@ -118,9 +123,13 @@ export function intlWithBigrams(text: string, locale: string): string | null {
   const out: string[] = [];
   for (const token of segmented.split(" ")) {
     out.push(token);
-    if (token.length >= 3 && CJK_TOKEN_RE.test(token)) {
-      for (let i = 0; i < token.length - 1; i++) {
-        out.push(token.slice(i, i + 2));
+    if (!CJK_TOKEN_RE.test(token)) continue;
+    // Count and pair code points, not UTF-16 units: "𠮷野家" is three
+    // characters, and a bigram must never split a surrogate pair.
+    const chars = Array.from(token);
+    if (chars.length >= 3) {
+      for (let i = 0; i < chars.length - 1; i++) {
+        out.push(chars[i] + chars[i + 1]);
       }
     }
   }
@@ -293,7 +302,8 @@ export interface TokenizeOptions {
 /**
  * Pre-tokenize text for BM25 FTS indexing.
  *
- * Emoji are dropped first, on every route (they are symbols, not words).
+ * Emoji and pictographic symbols (❤ ★ ✓, with or without U+FE0F) are
+ * dropped first, on every route (they are symbols, not words).
  * Input is then NFKC-normalized (fullwidth→ASCII, halfwidth kana→fullwidth),
  * then routed by language:
  * - zh: jieba search-mode segmentation (fallback: ICU+bigrams, then char split)
@@ -340,15 +350,22 @@ export function tokenizeForFts(
 // language code (or the installed packages) picked. Without this, a
 // tokenizer that emits words (Snowball, ICU) dropped them while jieba,
 // kuromoji, the Korean syllable split and passthrough kept them.
-// One emoji = an emoji-presentation character, a text-default pictograph
-// forced to emoji with U+FE0F, a text-default pictograph that starts a ZWJ
-// sequence without U+FE0F ("🏳‍🌈", "❤‍🔥"), a regional-indicator flag
-// letter, or a keycap ("1️⃣"), plus the skin-tone modifiers, variation
-// selectors, tag characters and ZWJ-joined pictographs that belong to it.
-// No ASCII character matches, so pure-ASCII text is never touched.
+// Text-style pictographic symbols go with them, with or without a
+// variation selector: "❤" and "❤️" are the same symbol and used to come out
+// differently depending on the route and on whether U+FE0F was typed.
+// One match = an emoji-presentation character, any Extended_Pictographic
+// character (text-default ones too: ❤ ☀ © ™ ‼), a pictographic symbol
+// (gc=So) from Arrows, Misc Technical, Geometric Shapes, Misc Symbols,
+// Dingbats or Misc Symbols and Arrows (★ ♪ ✓ ▶ →), a regional-indicator
+// flag letter, or a keycap ("1️⃣"), plus the skin-tone modifiers, variation
+// selectors (U+FE0E and U+FE0F), tag characters and ZWJ-joined pictographs
+// that belong to it. Left alone on purpose: enclosed alphanumerics (Ⓐ ①,
+// which NFKC turns into letters and digits), box drawing (├──), letterlike
+// symbols (℃ №), math operators, currency, ° and every ASCII character,
+// so pure-ASCII text is never touched.
 const EMOJI_SEQ =
-  "(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Extended_Pictographic}(?=\\u200D)|\\p{Regional_Indicator}|[#*0-9]\\uFE0F?\\u20E3)" +
-  "(?:\\p{Emoji_Modifier}|\\uFE0F|\\u20E3|[\\u{E0020}-\\u{E007F}]|\\u200D(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic})\\uFE0F?)*";
+  "(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}|(?=\\p{So})[\\u2190-\\u23FF\\u25A0-\\u27BF\\u2B00-\\u2BFF]|\\p{Regional_Indicator}|[#*0-9]\\uFE0F?\\u20E3)" +
+  "(?:\\p{Emoji_Modifier}|[\\uFE0E\\uFE0F]|\\u20E3|[\\u{E0020}-\\u{E007F}]|\\u200D(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic})[\\uFE0E\\uFE0F]?)*";
 const EMOJI_PROBE_RE = new RegExp(EMOJI_SEQ, "u");
 // A run of emoji and the spaces/tabs around it collapse to one space, so
 // "mag 😀 sehr" becomes "mag sehr" on passthrough routes too.
@@ -411,9 +428,9 @@ function routeTokenize(text: string, language: Language | string): string {
 // One capture group with three alternations: CJK+kana run | Hangul run | Thai run.
 // Kana and kanji stay in ONE run so Japanese words aren't torn apart.
 const SCRIPT_RUN_SPLIT_RE =
-  /([\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF]+|[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]+|[\u0E00-\u0E7F]+)/g;
+  /([\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{3FFFF}\u3040-\u309F\u30A0-\u30FF]+|[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]+|[\u0E00-\u0E7F]+)/gu;
 const NONLATIN_RUN_PROBE_RE =
-  /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u0E00-\u0E7F]/;
+  /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{3FFFF}\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u0E00-\u0E7F]/u;
 const RUN_HAS_KANA_RE = /[\u3040-\u309F\u30A0-\u30FF]/;
 const RUN_IS_HANGUL_RE = /^[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]+$/;
 const RUN_IS_THAI_RE = /^[\u0E00-\u0E7F]+$/;
@@ -457,21 +474,43 @@ const LATIN_WORD_RE =
 const NON_ASCII_LETTER_RE = /(?![\x00-\x7F])[\p{L}\p{M}]/u;
 const HAS_LATIN_LETTER_RE = /\p{Script=Latin}/u;
 
+// One plane-2/3 ideograph (U+20000–U+3FFFF), captured so split() keeps it.
+// jieba and kuromoji have no dictionary entries for these characters and
+// handle them inconsistently: jieba glues a run of them into one token
+// ("𠀋𠮷𩸽") or to a neighbour, and kuromoji can drop the ideograph after
+// one ("𰻞𰻞面" → "𰻞𰻞"). They are cut out before either tokenizer runs and
+// each becomes its own token, which is also what the ICU tier does.
+const EXT_IDEOGRAPH_SPLIT_RE = /([\u{20000}-\u{3FFFF}])/u;
+const EXT_IDEOGRAPH_PROBE_RE = /[\u{20000}-\u{3FFFF}]/u;
+
+function aroundExtIdeographs(text: string, cut: (chunk: string) => string[]): string[] {
+  if (!EXT_IDEOGRAPH_PROBE_RE.test(text)) return cut(text);
+  const out: string[] = [];
+  text.split(EXT_IDEOGRAPH_SPLIT_RE).forEach((part, i) => {
+    if (!part) return;
+    if (i % 2 === 1) out.push(part);
+    else out.push(...cut(part));
+  });
+  return out;
+}
+
 function tokenizeChinese(text: string): string {
   if (!cutForSearch || !jiebaReady) {
     return intlWithBigrams(text, "zh") ?? tokenizeCjkChars(text, CJK_CHAR_RE);
   }
+  const cut = cutForSearch;
+  const jieba = (chunk: string) => aroundExtIdeographs(chunk, (c) => cut(c, true));
   const out: string[] = [];
   let last = 0;
   for (const m of text.matchAll(LATIN_WORD_RE)) {
     const word = m[0];
     if (!NON_ASCII_LETTER_RE.test(word) || !HAS_LATIN_LETTER_RE.test(word)) continue;
     const start = m.index ?? 0;
-    if (start > last) out.push(...cutForSearch(text.slice(last, start), true));
+    if (start > last) out.push(...jieba(text.slice(last, start)));
     out.push(word);
     last = start + word.length;
   }
-  if (last < text.length) out.push(...cutForSearch(text.slice(last), true));
+  if (last < text.length) out.push(...jieba(text.slice(last)));
   return out.join(" ").replace(/\s+/g, " ").trim();
 }
 
@@ -480,9 +519,10 @@ function tokenizeJapanese(text: string): string {
     // Fallback: ICU word segmentation (+bigrams), then per-character split
     return intlWithBigrams(text, "ja") ?? tokenizeCjkChars(text, JA_CHAR_RE, CJK_CHAR_RE);
   }
-  const tokens = kuromojiTokenizer.tokenize(text);
-  return tokens
-    .map((t) => t.surface_form)
+  const kuromoji = kuromojiTokenizer;
+  return aroundExtIdeographs(text, (chunk) =>
+    kuromoji.tokenize(chunk).map((t) => t.surface_form)
+  )
     .filter((s) => s.trim().length > 0)
     .join(" ");
 }
@@ -497,10 +537,10 @@ function tokenizeThai(text: string): string {
     warnOnce("wordcut", "wordcut and Intl.Segmenter are unavailable, Thai will use passthrough");
     return text;
   }
-  // wordcut returns pipe-separated string
-  const result = wordcutModule!.cut(text);
-  return result
-    .split("|")
+  // wordcut returns pipe-separated string. Extension ideographs are cut
+  // out first, as for jieba and kuromoji (see aroundExtIdeographs).
+  const wordcut = wordcutModule!;
+  return aroundExtIdeographs(text, (chunk) => wordcut.cut(chunk).split("|"))
     .map((s: string) => s.trim())
     .filter((s: string) => s.length > 0)
     .join(" ");
