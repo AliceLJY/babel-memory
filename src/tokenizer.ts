@@ -356,12 +356,13 @@ export function tokenizeForFts(
 // One match = an emoji-presentation character, any Extended_Pictographic
 // character (text-default ones too: ❤ ☀ © ™ ‼), a pictographic symbol
 // (gc=So) from Arrows, Misc Technical, Geometric Shapes, Misc Symbols,
-// Dingbats or Misc Symbols and Arrows (★ ♪ ✓ ▶ →), a regional-indicator
+// Dingbats or Misc Symbols and Arrows (★ ♪ ✓ ▶ ↩), a regional-indicator
 // flag letter, or a keycap ("1️⃣"), plus the skin-tone modifiers, variation
 // selectors (U+FE0E and U+FE0F), tag characters and ZWJ-joined pictographs
 // that belong to it. Left alone on purpose: enclosed alphanumerics (Ⓐ ①,
 // which NFKC turns into letters and digits), box drawing (├──), letterlike
-// symbols (℃ №), math operators, currency, ° and every ASCII character,
+// symbols (℃ №), math operators and the plain arrows that are gc=Sm (→ ← ⇒ ∑),
+// currency, ° and every ASCII character,
 // so pure-ASCII text is never touched.
 const EMOJI_SEQ =
   "(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}|(?=\\p{So})[\\u2190-\\u23FF\\u25A0-\\u27BF\\u2B00-\\u2BFF]|\\p{Regional_Indicator}|[#*0-9]\\uFE0F?\\u20E3)" +
@@ -483,13 +484,20 @@ const HAS_LATIN_LETTER_RE = /\p{Script=Latin}/u;
 const EXT_IDEOGRAPH_SPLIT_RE = /([\u{20000}-\u{3FFFF}])/u;
 const EXT_IDEOGRAPH_PROBE_RE = /[\u{20000}-\u{3FFFF}]/u;
 
+// Append without spread: `out.push(...tokens)` passes every token as a call
+// argument, and a long document (hundreds of thousands of tokens) overflows
+// the engine's argument limit with a RangeError.
+function pushAll(out: string[], tokens: string[]): void {
+  for (let i = 0; i < tokens.length; i++) out.push(tokens[i]);
+}
+
 function aroundExtIdeographs(text: string, cut: (chunk: string) => string[]): string[] {
   if (!EXT_IDEOGRAPH_PROBE_RE.test(text)) return cut(text);
   const out: string[] = [];
   text.split(EXT_IDEOGRAPH_SPLIT_RE).forEach((part, i) => {
     if (!part) return;
     if (i % 2 === 1) out.push(part);
-    else out.push(...cut(part));
+    else pushAll(out, cut(part));
   });
   return out;
 }
@@ -506,11 +514,11 @@ function tokenizeChinese(text: string): string {
     const word = m[0];
     if (!NON_ASCII_LETTER_RE.test(word) || !HAS_LATIN_LETTER_RE.test(word)) continue;
     const start = m.index ?? 0;
-    if (start > last) out.push(...jieba(text.slice(last, start)));
+    if (start > last) pushAll(out, jieba(text.slice(last, start)));
     out.push(word);
     last = start + word.length;
   }
-  if (last < text.length) out.push(...jieba(text.slice(last)));
+  if (last < text.length) pushAll(out, jieba(text.slice(last)));
   return out.join(" ").replace(/\s+/g, " ").trim();
 }
 
@@ -595,10 +603,12 @@ function tokenizeCjkChars(text: string, ...charPatterns: RegExp[]): string {
   for (const char of text) {
     const isCjk = charPatterns.some((re) => re.test(char));
     if (isCjk) {
-      if (latinBuffer.trim()) {
-        result.push(latinBuffer.trim());
-        latinBuffer = "";
-      }
+      // Always reset the buffer, also when it holds only whitespace: a
+      // whitespace-only buffer that is kept grows with every space and gets
+      // re-trimmed at every ideograph, which is quadratic on "字 字 字 …".
+      const pending = latinBuffer.trim();
+      if (pending) result.push(pending);
+      latinBuffer = "";
       result.push(char);
     } else {
       latinBuffer += char;

@@ -234,3 +234,53 @@ describe("long inputs stay fast", () => {
     expect(ms).toBeLessThan(250);
   }, 20_000);
 });
+
+// Review follow-ups (PR #7). Three regressions a cold read found after the
+// first version of this change, each pinned with the input that showed it.
+describe("long documents with extension ideographs", () => {
+  // `out.push(...tokens)` passes every token as a call argument; a long
+  // document overflowed the engine's argument limit with a RangeError as
+  // soon as it held one extension ideograph (ja: fine on main, threw here).
+  // The zh route threw on main too, with or without an extension ideograph.
+  test.each([
+    ["ja", "今日は天気がいいですね。".repeat(140_000) + "𠮷"],
+    ["zh", "今天天气很好我们去公园散步。".repeat(120_000) + "𠮷"],
+    ["zh", "今天天气很好我们去公园散步。".repeat(120_000)],
+    ["th", "สวัสดีครับ ".repeat(160_000) + "𠮷"],
+  ])("%s route: a very long document does not throw", (lang, text) => {
+    let out = "";
+    expect(() => {
+      out = tokenizeForFts(text, lang);
+    }).not.toThrow();
+    expect(out.length).toBeGreaterThan(text.length / 2);
+    if (text.endsWith("𠮷")) expect(out.endsWith("𠮷")).toBe(true);
+  }, 30_000);
+
+  // The per-character fallback kept a whitespace-only buffer and re-trimmed
+  // it at every ideograph: "字 字 字 …" was quadratic. Extension ideographs
+  // reached that path on the ko route once they counted as ideographs
+  // (200,000 × "𠮷 ": 21 ms on main, 6.5 s before this fix).
+  test("ko route: ideograph + space repeated 200,000 times returns within 1 s", () => {
+    const text = "𠮷 ".repeat(200_000);
+    const t0 = performance.now();
+    const out = tokenizeForFts(text, "ko");
+    const ms = performance.now() - t0;
+    expect(out.split(" ").length).toBe(200_000);
+    expect(ms).toBeLessThan(1000);
+  });
+
+  test("ko route: 50,000 space-separated Hangul words return within 1 s", () => {
+    const t0 = performance.now();
+    const out = tokenizeForFts("한국어 ".repeat(50_000), "ko");
+    const ms = performance.now() - t0;
+    expect(out.startsWith("한 국 어 한 국 어")).toBe(true);
+    expect(ms).toBeLessThan(1000);
+  });
+
+  // Resetting the buffer must not change what comes out.
+  test("per-character fallback: whitespace between ideographs is still dropped, Latin words still kept whole", () => {
+    expect(tokenizeForFts("가  나\t다", "ko")).toBe("가 나 다");
+    expect(tokenizeForFts("가 abc  나 de 다", "ko")).toBe("가 abc 나 de 다");
+    expect(tokenizeForFts("  가 x", "ko")).toBe("가 x");
+  });
+});

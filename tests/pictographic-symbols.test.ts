@@ -75,3 +75,31 @@ describe("what is not a pictographic symbol is left alone", () => {
     expect(tokenizeForFts("C++ & C# 100% $5 = 5$", "en")).toBe("C++ & C# 100% $5 = 5$");
   });
 });
+
+// Review follow-ups (PR #7): the symbols the README names, and the edge of
+// the rule. © ® ™ are Extended_Pictographic and go with ❤ ☀ ★ (™ would
+// otherwise become "TM" under NFKC and glue itself to the word before it).
+// Plain arrows and math operators are gc=Sm, not pictographic: this step
+// leaves them to the route's tokenizer.
+describe("named symbols and the edge of the rule", () => {
+  test.each(ROUTES)("%s route: © ® ™ are dropped and do not glue to the word", (lang) => {
+    const out = tokenizeForFts("Claude™ Code® © 2026", lang);
+    expect(out).not.toMatch(/[©®™]/u);
+    // The de route stems ("claud"), so compare case-insensitively by prefix.
+    const toks = out.toLowerCase().split(/\s+/);
+    expect(toks.some((t) => t.startsWith("claud"))).toBe(true);
+    expect(toks.some((t) => /^claud\w*tm$/.test(t))).toBe(false);
+    expect(toks).toContain("2026");
+  });
+
+  test("passthrough route keeps plain arrows and math operators, drops pictographic arrows", () => {
+    expect(tokenizeForFts("a → b ← c", "en")).toBe("a → b ← c");
+    expect(tokenizeForFts("x ± 1 ∑ y", "en")).toBe("x ± 1 ∑ y");
+    expect(tokenizeForFts("a ↔ b ↩ c", "en")).toBe("a b c");
+  });
+
+  test("symbols NFKC turns into letters or units are kept; ASCII is never touched", () => {
+    expect(tokenizeForFts("25℃ №5 ① Ⓐ", "en")).toBe("25°C No5 1 A");
+    expect(tokenizeForFts("C# and C* 3 * 4", "en")).toBe("C# and C* 3 * 4");
+  });
+});
